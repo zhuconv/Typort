@@ -33,8 +33,14 @@ $
   grammars via Shiki), minimap, multi-cursor, find & replace.
 - **HTML, rendered or source** — HTML files open with a toggle between a rendered
   preview and the Monaco source editor.
-- **Themes & font size** — GitHub and Vitesse themes in light and dark; the whole
-  window follows the editor theme. Font size is adjustable and remembered.
+- **Themes, font & window size** — GitHub and Vitesse themes in light and dark,
+  or Follow System (the default), from View ▸ Theme; a code window's title bar
+  takes its theme's color, and Markdown stays light. ⌘= / ⌘- / ⌘0 set the code
+  font size, and new editor windows open at the size you last resized one to.
+- **A quiet window** — a slim title bar shows the file, its server and whether
+  it's saved. The menu bar and the ⋯ button hold the commands: ⌘S save, ⌘R
+  reload from the server, ⇧⌘C copy `server:/path`, ⇧⌘P HTML source, and ⌥⌘T
+  hides the title bar until the pointer reaches the top edge.
 - **Safe saves** — atomic write (`tmp + rename + fsync`), file mode and owner
   preserved, and a SHA-256 hash check before every write.
 - **Conflict resolution** — if the remote file changed underneath you, Typort

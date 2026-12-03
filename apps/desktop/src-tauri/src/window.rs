@@ -1,5 +1,7 @@
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
+use crate::window_size;
+
 pub fn ensure_session_window(
     app: &AppHandle,
     session_id: &str,
@@ -16,14 +18,36 @@ pub fn ensure_session_window(
     }
 
     let url_path = format!("index.html#/session/{}", urlencoding(session_id));
-    // The native title bar shows only the app name; the session header below
-    // it already shows the server:path, so repeating it here is redundant.
-    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url_path.into()))
+    let size = window_size::initial(&app.state::<crate::AppState>().config.config_dir);
+    // The page sets the real title ("README.md — server") once it loads; it
+    // names the window in the Window menu and Mission Control.
+    #[allow(unused_mut)]
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url_path.into()))
         .title("Typort")
-        .inner_size(1000.0, 720.0)
-        .min_inner_size(540.0, 360.0)
+        .inner_size(size.width, size.height)
+        .min_inner_size(window_size::MIN.width, window_size::MIN.height)
         .resizable(true)
-        .build()?;
+        // Shown below, once it has been fitted to the screen, so a remembered
+        // size that's too big for this screen never flashes on it.
+        .visible(false);
+    // The page draws its own title bar under the traffic lights (TitleBar.tsx),
+    // so the native one is transparent and untitled. The lights keep their
+    // system position; the page sizes its bar around them instead
+    // (chrome::title_bar_height), since a custom `traffic_light_position`
+    // is undone, or put at the top edge, whenever the window redraws.
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
+    let window = builder.build()?;
+    window_size::fit_to_monitor(&window);
+    // With Hide Title Bar on, the page hides the traffic lights once it
+    // loads; hiding them now keeps them from flashing as the window opens.
+    if app.state::<crate::prefs::PrefsStore>().get().hide_title_bar {
+        crate::chrome::set_traffic_lights_visible(&window, false);
+    }
 
     // First session window opening flips the app from menu-bar/accessory mode
     // (no Dock icon) to a regular Dock-visible app. Cleanup in
@@ -57,8 +81,10 @@ pub fn ensure_session_window(
     // `typort open` process keeps running and holds the file watcher.
     let app_for_close = app.clone();
     let session_id_for_close = session_id.to_string();
-    window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Destroyed) {
+    let window_for_events = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Resized(size) => window_size::record(&window_for_events, *size),
+        WindowEvent::Destroyed => {
             let app = app_for_close.clone();
             let sid = session_id_for_close.clone();
             tauri::async_runtime::spawn(async move {
@@ -66,6 +92,7 @@ pub fn ensure_session_window(
                 crate::commands::close_session_internal(&app, state.registry.clone(), &sid).await;
             });
         }
+        _ => {}
     });
 
     Ok(())

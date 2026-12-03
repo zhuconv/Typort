@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   invoke,
+  isTauri,
   listen,
+  MENU_ACTION_EVENT,
+  type MenuActionEvent,
   type SessionSnapshot,
   type SessionStatus,
   type SessionStatusEvent,
@@ -16,37 +19,17 @@ import {
   type DiffLine,
 } from "../lib/diff.js";
 import { detectLanguage, isHtmlPath, isMarkdownPath } from "../lib/fileLang.js";
-import { CODE_THEMES, DEFAULT_CODE_THEME } from "../lib/codeThemes.js";
+import { resolveCodeTheme, THEME_AUTO } from "../lib/codeThemes.js";
+import { usePrefs, useSystemDark } from "../lib/viewPrefs.js";
+import { TitleBar, type HtmlMode } from "./TitleBar.js";
 
 interface ConflictState {
   remoteContent: string;
   remoteHash: string;
 }
 
-function readStoredCodeTheme(): string {
-  try {
-    return localStorage.getItem("typort.codeTheme") ?? DEFAULT_CODE_THEME;
-  } catch {
-    return DEFAULT_CODE_THEME;
-  }
-}
-
-const FONT_MIN = 10;
-const FONT_MAX = 24;
-const FONT_DEFAULT = 14;
-const FONT_STEP = 1;
-
-function clampFontSize(px: number): number {
-  return Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(px)));
-}
-
-function readStoredFontSize(): number {
-  try {
-    const v = parseInt(localStorage.getItem("typort.codeFontSize") ?? "", 10);
-    return Number.isFinite(v) ? clampFontSize(v) : FONT_DEFAULT;
-  } catch {
-    return FONT_DEFAULT;
-  }
+function baseName(path: string): string {
+  return path.split("/").filter(Boolean).pop() ?? path;
 }
 
 export function SessionEditor({ sessionId }: { sessionId: string }) {
@@ -62,13 +45,20 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
   const [mergeSubmitting, setMergeSubmitting] = useState(false);
   const lastSavedHashRef = useRef<string | null>(null);
   const draftRef = useRef<string>("");
-  const [codeTheme, setCodeTheme] = useState<string>(readStoredCodeTheme);
-  const codeThemeRef = useRef(codeTheme);
-  const [codeFontSize, setCodeFontSize] = useState<number>(readStoredFontSize);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  // Theme, font size and the hidden title bar come from the menu bar and
+  // apply to every window (src/lib/viewPrefs.ts).
+  const prefs = usePrefs();
+  const prefsReady = prefs !== null;
+  const systemDark = useSystemDark();
+  const codeTheme = resolveCodeTheme(prefs?.theme ?? THEME_AUTO, systemDark);
+  const codeThemeRef = useRef(codeTheme.id);
+  const codeFontSize = prefs?.fontSize ?? 14;
   const codeFontSizeRef = useRef(codeFontSize);
   const isMarkdown = useMemo(() => (snap ? isMarkdownPath(snap.path) : false), [snap]);
   const isHtml = useMemo(() => (snap ? isHtmlPath(snap.path) : false), [snap]);
-  const [htmlMode, setHtmlMode] = useState<"preview" | "source">("preview");
+  const [htmlMode, setHtmlMode] = useState<HtmlMode>("preview");
   // Monaco is the visible editor for code files, and for HTML in source mode.
   const monacoVisible = useMemo(
     () => !!snap && !isMarkdown && (!isHtml || htmlMode === "source"),
@@ -78,13 +68,7 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
   // every non-markdown file — including HTML preview — so a dark-theme user
   // gets dark chrome there too, consistent with their code windows. The
   // previewed page renders however it renders, browser-style.
-  const isDarkChrome = useMemo(
-    () =>
-      !!snap &&
-      !isMarkdown &&
-      CODE_THEMES.find((t) => t.id === codeTheme)?.dark === true,
-    [snap, isMarkdown, codeTheme],
-  );
+  const isDarkChrome = !!snap && !isMarkdown && codeTheme.dark;
 
   // 1. Fetch session snapshot from Rust backend.
   useEffect(() => {
@@ -107,7 +91,7 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
   //    the open-typora WYSIWYG editor; every other file opens in Monaco with
   //    Shiki syntax highlighting.
   useEffect(() => {
-    if (!snap || !hostRef.current) return;
+    if (!snap || !prefsReady || !hostRef.current) return;
     const host = hostRef.current;
     let active = true;
     let editor: TyportEditor | null = null;
@@ -178,7 +162,7 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
       }
       editorRef.current = null;
     };
-  }, [snap]);
+  }, [snap, prefsReady]);
 
   // 3. Subscribe to backend status events for this session.
   useEffect(() => {
@@ -201,46 +185,34 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
     };
   }, [sessionId]);
 
-  // 4. Apply code-editor theme changes to the live Monaco instance and
-  //    persist the choice for the next window.
+  // 4. Apply code-editor theme changes to the live Monaco instance.
   useEffect(() => {
-    codeThemeRef.current = codeTheme;
-    try {
-      localStorage.setItem("typort.codeTheme", codeTheme);
-    } catch {
-      // localStorage unavailable — non-fatal
-    }
-    editorRef.current?.setTheme?.(codeTheme);
-  }, [codeTheme]);
+    codeThemeRef.current = codeTheme.id;
+    editorRef.current?.setTheme?.(codeTheme.id);
+  }, [codeTheme.id]);
 
-  // 5. Keep the native window chrome (title bar, native menus/scrollbars) in
-  //    sync: dark for dark code themes, light otherwise. Best-effort — falls
-  //    back to CSS-only chrome theming outside Tauri or without the permission.
+  // 5. Keep the native window chrome (traffic lights, menus, scrollbars) in
+  //    sync. Markdown windows are always light. Code windows follow their
+  //    theme, or macOS itself under Follow System (`null`), which is also
+  //    what lets `useSystemDark` see the system appearance.
+  const windowTheme =
+    !snap || !prefs
+      ? undefined
+      : isMarkdown
+        ? "light"
+        : prefs.theme === THEME_AUTO
+          ? null
+          : codeTheme.dark
+            ? "dark"
+            : "light";
   useEffect(() => {
-    let cancelled = false;
-    import("@tauri-apps/api/window")
-      .then(({ getCurrentWindow }) => {
-        if (!cancelled) {
-          return getCurrentWindow().setTheme(isDarkChrome ? "dark" : "light");
-        }
-      })
-      .catch(() => {
-        /* not in Tauri, or set-theme not permitted — CSS chrome still applies */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isDarkChrome]);
+    if (windowTheme === undefined) return;
+    invoke<void>("set_window_appearance", { appearance: windowTheme }).catch(() => {});
+  }, [windowTheme]);
 
-  // 6. Apply code-editor font-size changes to the live Monaco instance and
-  //    persist the choice for the next window.
+  // 6. Apply code-editor font-size changes to the live Monaco instance.
   useEffect(() => {
     codeFontSizeRef.current = codeFontSize;
-    try {
-      localStorage.setItem("typort.codeFontSize", String(codeFontSize));
-    } catch {
-      // localStorage unavailable — non-fatal
-    }
     editorRef.current?.setFontSize?.(codeFontSize);
   }, [codeFontSize]);
 
@@ -252,9 +224,11 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
     }
   }, [isHtml, htmlMode]);
 
-  async function requestSave(content: string, reason: "autosave" | "manual" | "close") {
-    if (!snap) return;
-    if (snap.readonly) return;
+  async function requestSave(
+    content: string,
+    reason: "autosave" | "manual" | "close",
+  ): Promise<SaveResult["kind"] | "skipped"> {
+    if (!snap || snap.readonly) return "skipped";
     setStatus("saving");
     try {
       const result = await invoke<SaveResult>("save_session", {
@@ -275,9 +249,11 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
         setStatus("unsaved");
         setError(result.message ?? "save failed");
       }
+      return result.kind;
     } catch (e) {
       setStatus("unsaved");
       setError(String(e));
+      return "error";
     }
   }
 
@@ -300,71 +276,104 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
     await requestSave(md, "manual");
   }
 
-  async function handleClose() {
-    try {
-      await invoke<void>("close_session", { sessionId });
-    } catch {
-      // ignore
+  /** Reload from the menu (⌘R). Unlike the conflict dialog's "Reload
+   *  remote", it keeps unsaved edits: they're saved first, and if that
+   *  doesn't go through, the reload stops. */
+  async function handleReloadCommand() {
+    if (statusRef.current === "saving") return;
+    if (statusRef.current === "unsaved") {
+      const md = editorRef.current?.getMarkdown() ?? draftRef.current;
+      if ((await requestSave(md, "manual")) !== "ok") return;
     }
-    if (typeof window !== "undefined") {
-      try {
-        const w = (
-          await import("@tauri-apps/api/window")
-        ).getCurrentWindow();
-        await w.close();
-      } catch {
-        window.close();
-      }
-    }
+    await handleReload();
   }
 
-  const headerLabel = useMemo(() => snap?.displayName ?? `session ${sessionId}`, [snap, sessionId]);
+  function copyRemotePath() {
+    if (snap) invoke<void>("copy_text", { text: snap.displayName }).catch(() => {});
+  }
+
+  // Menu bar commands (src-tauri/src/menu.rs) aimed at this window. Read
+  // through a ref so the listener, set up once, calls the latest handlers.
+  const menuActions = useRef<Record<MenuActionEvent["action"], () => void>>();
+  menuActions.current = {
+    save: () => void handleSaveNow(),
+    reload: () => void handleReloadCommand(),
+    "copy-path": copyRemotePath,
+    "toggle-html": () => {
+      if (isHtml) setHtmlMode((m) => (m === "preview" ? "source" : "preview"));
+    },
+  };
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlisten: (() => void) | null = null;
+    let cancelled = false;
+    void (async () => {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const label = getCurrentWindow().label;
+      const stop = await listen<MenuActionEvent>(MENU_ACTION_EVENT, (e) => {
+        if (e.payload.label === label) menuActions.current?.[e.payload.action]();
+      });
+      if (cancelled) stop();
+      else unlisten = stop;
+    })();
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // Tell the menu bar what this window can do, so it can enable its items.
+  useEffect(() => {
+    if (!snap) return;
+    invoke<void>("set_menu_context", {
+      context: {
+        canZoom: monacoVisible,
+        isHtml,
+        htmlSource: htmlMode === "source",
+        readonly: snap.readonly,
+      },
+    }).catch(() => {});
+  }, [snap, monacoVisible, isHtml, htmlMode]);
+
+  // The native title names the window in the Window menu and Mission Control.
+  useEffect(() => {
+    if (!snap || !isTauri) return;
+    const title = `${baseName(snap.path)} — ${snap.server}`;
+    import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => getCurrentWindow().setTitle(title))
+      .catch(() => {});
+  }, [snap]);
+
+  // The dot in the close button while edits haven't reached the server.
+  const edited = status === "unsaved" || status === "saving" || status === "conflict";
+  useEffect(() => {
+    invoke<void>("set_document_edited", { edited }).catch(() => {});
+  }, [edited]);
+
+  const titleBackground = !snap
+    ? null
+    : isMarkdown
+      ? "#ffffff"
+      : monacoVisible
+        ? codeTheme.background
+        : null;
 
   return (
     <div className={isDarkChrome ? "session chrome-dark" : "session"}>
-      <div className="session-header">
-        <span className="path" title={headerLabel}>{headerLabel}</span>
-        <span className={`status ${status}`}>{statusLabel(status, snap?.readonly)}</span>
-        <div className="actions">
-          {isHtml && (
-            <div className="mode-toggle" role="group" aria-label="HTML view">
-              <button
-                className={htmlMode === "preview" ? "active" : ""}
-                aria-pressed={htmlMode === "preview"}
-                onClick={() => setHtmlMode("preview")}
-              >Preview</button>
-              <button
-                className={htmlMode === "source" ? "active" : ""}
-                aria-pressed={htmlMode === "source"}
-                onClick={() => setHtmlMode("source")}
-              >Source</button>
-            </div>
-          )}
-          {monacoVisible && (
-            <span className="theme-select-wrap">
-              <select
-                className="theme-select"
-                value={codeTheme}
-                onChange={(e) => setCodeTheme(e.target.value)}
-                title="Code editor theme"
-                aria-label="Code editor theme"
-              >
-                {CODE_THEMES.map((t) => (
-                  <option key={t.id} value={t.id}>{t.label}</option>
-                ))}
-              </select>
-            </span>
-          )}
-          {monacoVisible && <FontStepper value={codeFontSize} onChange={setCodeFontSize} />}
-          <button onClick={handleReload} disabled={!snap}>Reload</button>
-          <button
-            onClick={handleSaveNow}
-            disabled={!snap || snap.readonly || status === "saving"}
-            className="primary"
-          >Save now</button>
-          <button onClick={handleClose}>Close</button>
-        </div>
-      </div>
+      <TitleBar
+        fileName={snap ? baseName(snap.path) : ""}
+        server={snap?.server ?? ""}
+        remotePath={snap?.displayName ?? ""}
+        status={status}
+        readonly={!!snap?.readonly}
+        background={titleBackground}
+        html={isHtml ? { mode: htmlMode, onChange: setHtmlMode } : null}
+        hideTitleBar={!!prefs?.hideTitleBar}
+        onSave={() => void handleSaveNow()}
+        onReload={() => void handleReloadCommand()}
+        onCopyPath={copyRemotePath}
+        onResolveConflict={() => void handleSaveNow()}
+      />
       <div className={isMarkdown ? "session-body" : "session-body code"}>
         {error && (
           <div className="session-banner error">
@@ -499,80 +508,6 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function statusLabel(s: SessionStatus, ro?: boolean): string {
-  if (ro) return "readonly";
-  switch (s) {
-    case "loading": return "Loading…";
-    case "saving": return "Saving…";
-    case "saved": return "Saved";
-    case "unsaved": return "Unsaved";
-    case "conflict": return "Conflict";
-    case "disconnected": return "Disconnected";
-  }
-}
-
-/* ---------------- font-size stepper ---------------- */
-
-function FontStepper({
-  value,
-  onChange,
-}: {
-  value: number;
-  onChange: (px: number) => void;
-}) {
-  // Local draft string so the field can be cleared / half-typed without the
-  // value being clamped on every keystroke. Committed on blur and on Enter.
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => {
-    setDraft(String(value));
-  }, [value]);
-
-  function commit() {
-    const parsed = parseInt(draft, 10);
-    const next = Number.isFinite(parsed) ? clampFontSize(parsed) : value;
-    onChange(next);
-    setDraft(String(next));
-  }
-
-  return (
-    <div className="font-stepper" role="group" aria-label="Editor font size">
-      <button
-        onClick={() => onChange(clampFontSize(value - FONT_STEP))}
-        disabled={value <= FONT_MIN}
-        aria-label="Decrease font size"
-        title="Decrease font size"
-      >A&minus;</button>
-      <input
-        className="font-stepper-input"
-        type="text"
-        inputMode="numeric"
-        maxLength={3}
-        value={draft}
-        aria-label="Font size in pixels"
-        title="Font size — type a value, or use the buttons"
-        onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
-        onFocus={(e) => e.currentTarget.select()}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            commit();
-            e.currentTarget.blur();
-          } else if (e.key === "Escape") {
-            setDraft(String(value));
-            e.currentTarget.blur();
-          }
-        }}
-      />
-      <button
-        onClick={() => onChange(clampFontSize(value + FONT_STEP))}
-        disabled={value >= FONT_MAX}
-        aria-label="Increase font size"
-        title="Increase font size"
-      >A+</button>
     </div>
   );
 }

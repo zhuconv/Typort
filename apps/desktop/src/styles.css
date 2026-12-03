@@ -75,6 +75,7 @@ pre.tunnel {
 
 /* Session editor */
 .session {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -92,6 +93,16 @@ pre.tunnel {
   --chrome-accent: #0969da;
   --chrome-accent-hover: #0860c8;
   --chrome-accent-fg: #ffffff;
+
+  /* Title bar (routes/TitleBar.tsx). TitleBar sets its height to the
+     system title bar's, which centers the native traffic lights in it. */
+  --titlebar-height: 32px;
+  --titlebar-hairline: rgba(0, 0, 0, 0.08);
+  --titlebar-glass: rgba(245, 246, 248, 0.82);
+  --titlebar-seg-bg: rgba(0, 0, 0, 0.06);
+  --titlebar-seg-on: #ffffff;
+  --titlebar-bad: #cf222e;
+  --titlebar-bad-bg: #ffe2df;
 }
 .session.chrome-dark {
   --chrome-bg: #1d1d20;
@@ -104,8 +115,135 @@ pre.tunnel {
   --chrome-accent: #3b82f6;
   --chrome-accent-hover: #4f8ff7;
   --chrome-accent-fg: #ffffff;
+
+  --titlebar-hairline: rgba(255, 255, 255, 0.07);
+  --titlebar-glass: rgba(29, 29, 32, 0.78);
+  --titlebar-seg-bg: rgba(255, 255, 255, 0.08);
+  --titlebar-seg-on: #4a4a52;
+  --titlebar-bad: #f08c84;
+  --titlebar-bad-bg: rgba(248, 81, 73, 0.18);
 }
 
+/* Editor title bar, drawn under the native traffic lights: the file and
+   server centered, the save state after them, ⋯ for the window's commands. */
+.titlebar {
+  position: relative;
+  z-index: 20;
+  flex-shrink: 0;
+  height: var(--titlebar-height);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 8px 0 78px; /* left: room for the traffic lights */
+  background: var(--titlebar-bg, var(--chrome-bg));
+  /* A shadow, not a border, so the bar's middle stays level with the
+     middle of the traffic lights. */
+  box-shadow: inset 0 -1px 0 var(--titlebar-hairline);
+  color: var(--chrome-fg);
+  font-size: 13px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.titlebar button { font: inherit; }
+.titlebar-title {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - 2 * var(--titlebar-side, 90px));
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.titlebar-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.titlebar-dim {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--chrome-dim);
+}
+.titlebar-dim.is-bad { color: var(--titlebar-bad); }
+.titlebar-lock { width: 12px; height: 12px; flex-shrink: 0; color: var(--chrome-dim); }
+.titlebar-actions { display: flex; align-items: center; gap: 6px; }
+.titlebar-more {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--chrome-dim);
+}
+.titlebar-more:hover { background: var(--chrome-btn-hover); color: var(--chrome-fg); }
+.titlebar-more svg { width: 15px; height: 15px; }
+.titlebar-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--titlebar-seg-bg);
+}
+.titlebar-toggle button {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--chrome-dim);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+}
+.titlebar-toggle button:hover { background: transparent; color: var(--chrome-fg); }
+.titlebar-toggle button[aria-pressed="true"] {
+  background: var(--titlebar-seg-on);
+  color: var(--chrome-fg);
+  box-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.18);
+}
+.titlebar-chip {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--titlebar-bad-bg);
+  color: var(--titlebar-bad);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+button.titlebar-chip { cursor: pointer; }
+button.titlebar-chip:hover { background: var(--titlebar-bad-bg); box-shadow: inset 0 0 0 1px currentColor; }
+
+/* Hide Title Bar: the bar leaves the flow, so the page starts at the top
+   edge, and slides back over the page when the pointer reaches the top. */
+.titlebar.is-collapsible {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  transform: translateY(-100%);
+  transition: transform 0.16s ease;
+  background: var(--titlebar-glass);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow: inset 0 -1px 0 var(--chrome-border);
+}
+.titlebar.is-collapsible.is-revealed { transform: none; }
+.titlebar-reveal { position: absolute; top: 0; left: 0; right: 0; height: 6px; z-index: 21; }
+.titlebar-attention { position: absolute; top: 8px; right: 10px; z-index: 19; }
+@media (prefers-reduced-motion: reduce) {
+  .titlebar.is-collapsible { transition: none; }
+}
+
+/* The previous editor toolbar. Editor windows use .titlebar now; the
+   browser demo (src/demo) still renders this one. */
 .session-header {
   display: flex;
   align-items: center;

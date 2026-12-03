@@ -37,8 +37,8 @@ tauri-plugin-mcp-bridge = "0.11"
 # Versions match what tauri 2 already pulls into the dep graph so we don't
 # duplicate the build.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSResponder"] }
-objc2-foundation = { version = "0.3", features = ["NSData"] }
+objc2-app-kit = { version = "0.3", features = ["NSAppearance", "NSApplication", "NSButton", "NSControl", "NSImage", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSString"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "net", "time", "io-util"] }
 axum = { version = "0.7", features = ["ws"] }

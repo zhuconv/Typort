@@ -1,7 +1,9 @@
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tokio::sync::oneshot;
 
+use crate::menu::MenuContext;
+use crate::prefs::{LegacyPrefs, PrefChange, Prefs, PrefsStore};
 use crate::AppState;
 use crate::protocol::{
     FileReload as PFileReload, FileSave as PFileSave, FileSaveSibling as PFileSaveSibling,
@@ -352,4 +354,60 @@ pub async fn save_as_conflict(
             message: Some(message),
         },
     })
+}
+
+/// View prefs for a window that just opened; `legacy` is what it found in
+/// localStorage, where older versions kept the theme and font size.
+#[tauri::command]
+pub fn get_prefs(
+    app: AppHandle,
+    prefs: State<'_, PrefsStore>,
+    legacy: Option<LegacyPrefs>,
+) -> Prefs {
+    let prefs = prefs.get_or_migrate(legacy);
+    crate::menu::refresh(&app, &prefs);
+    prefs
+}
+
+/// A preference change from a window's ⋯ menu, by menu item id
+/// (`toggle-title-bar`, …). The result reaches every window as an event.
+#[tauri::command]
+pub fn change_pref(app: AppHandle, id: String) -> Result<(), String> {
+    let change =
+        PrefChange::from_menu_id(&id).ok_or_else(|| format!("unknown pref change: {id}"))?;
+    crate::menu::change_prefs(&app, &change);
+    Ok(())
+}
+
+/// What the calling editor window can do, for enabling menu bar items.
+#[tauri::command]
+pub fn set_menu_context(app: AppHandle, window: WebviewWindow, context: MenuContext) {
+    crate::menu::set_context(&app, window.label(), context);
+}
+
+/// Light or dark for the calling window only; `null` follows the system.
+#[tauri::command]
+pub fn set_window_appearance(window: WebviewWindow, appearance: Option<crate::chrome::Appearance>) {
+    crate::chrome::set_appearance(&window, appearance);
+}
+
+/// How tall the page's title bar is, to center the traffic lights in it.
+#[tauri::command]
+pub fn title_bar_height(window: WebviewWindow) -> f64 {
+    crate::chrome::title_bar_height(&window)
+}
+
+#[tauri::command]
+pub fn set_traffic_lights_visible(window: WebviewWindow, visible: bool) {
+    crate::chrome::set_traffic_lights_visible(&window, visible);
+}
+
+#[tauri::command]
+pub fn set_document_edited(window: WebviewWindow, edited: bool) {
+    crate::chrome::set_document_edited(&window, edited);
+}
+
+#[tauri::command]
+pub fn copy_text(app: AppHandle, text: String) {
+    crate::chrome::copy_text(&app, text);
 }

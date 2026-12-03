@@ -73,6 +73,16 @@ impl AppConfig {
     }
 }
 
+/// Write `value` as pretty JSON via a temp file and rename, so a crash
+/// mid-write can't leave a truncated file behind.
+pub fn write_json_atomic<T: Serialize>(path: &std::path::Path, value: &T) -> io::Result<()> {
+    let json = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, json)?;
+    fs::rename(&tmp, path)
+}
+
 fn generate_token(byte_len: usize) -> String {
     let mut buf = vec![0u8; byte_len];
     rand::thread_rng().fill(&mut buf[..]);

@@ -51,6 +51,23 @@ export interface AppStatus {
   activeSessions: number;
 }
 
+/** View preferences shared by every editor window (src-tauri/src/prefs.rs). */
+export interface Prefs {
+  /** A code theme id, or "auto" to follow the macOS appearance. */
+  theme: string;
+  fontSize: number;
+  hideTitleBar: boolean;
+}
+
+/** A menu bar command for one editor window (src-tauri/src/menu.rs). */
+export interface MenuActionEvent {
+  label: string;
+  action: "save" | "reload" | "copy-path" | "toggle-html";
+}
+
+export const PREFS_EVENT = "typort://prefs";
+export const MENU_ACTION_EVENT = "typort://menu-action";
+
 export interface SessionStatusEvent {
   sessionId: string;
   status: SessionStatus;
@@ -59,7 +76,7 @@ export interface SessionStatusEvent {
   conflictHash?: string;
 }
 
-const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauri) {
@@ -108,6 +125,21 @@ async function mockInvoke<T>(cmd: string, _args?: Record<string, unknown>): Prom
   if (cmd === "save_session" || cmd === "save_merged") {
     const result: SaveResult = { kind: "ok", hash: "sha256:" + "1".repeat(64) };
     return result as unknown as T;
+  }
+  if (cmd === "title_bar_height") return 32 as unknown as T;
+  if (cmd === "get_prefs") {
+    const prefs: Prefs = { theme: "auto", fontSize: 14, hideTitleBar: false };
+    return prefs as unknown as T;
+  }
+  if (
+    cmd === "change_pref" ||
+    cmd === "set_menu_context" ||
+    cmd === "set_window_appearance" ||
+    cmd === "set_traffic_lights_visible" ||
+    cmd === "set_document_edited" ||
+    cmd === "copy_text"
+  ) {
+    return undefined as T;
   }
   if (cmd === "save_as_conflict") {
     const result: SaveSiblingResult = {

@@ -1,9 +1,13 @@
+mod chrome;
 mod commands;
 mod config;
 mod hub;
+mod menu;
+mod prefs;
 mod protocol;
 mod session;
 mod window;
+mod window_size;
 
 use std::sync::Arc;
 
@@ -57,6 +61,8 @@ pub fn run() {
                 hub_address: parking_lot::Mutex::new(None),
             };
             app.manage(state);
+            app.manage(prefs::PrefsStore::load(&config.config_dir));
+            menu::install(app.handle())?;
 
             // Start as a menu-bar/accessory app: hub runs, welcome window can
             // appear, but no Dock icon. We bump to Regular when the first
@@ -104,16 +110,20 @@ pub fn run() {
 
             Ok(())
         })
-        // Welcome window's red close button hides the window instead of
-        // quitting the app — the hub stays alive so remote `typort open`
-        // can still bring up editor windows.
-        .on_window_event(|window, event| {
-            if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+        .on_menu_event(|app, event| menu::handle_event(app, event.id().as_ref()))
+        .on_window_event(|window, event| match event {
+            // Welcome window's red close button hides the window instead of
+            // quitting the app — the hub stays alive so remote `typort open`
+            // can still bring up editor windows.
+            WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                api.prevent_close();
+                let _ = window.hide();
             }
+            // The menu bar acts on, and shows what's possible in, the
+            // focused window.
+            WindowEvent::Focused(true) => menu::window_focused(window.app_handle(), window.label()),
+            WindowEvent::Destroyed => menu::window_destroyed(window.app_handle(), window.label()),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_status,
@@ -125,6 +135,14 @@ pub fn run() {
             commands::reload_session,
             commands::close_session,
             commands::save_as_conflict,
+            commands::get_prefs,
+            commands::change_pref,
+            commands::set_menu_context,
+            commands::set_window_appearance,
+            commands::title_bar_height,
+            commands::set_traffic_lights_visible,
+            commands::set_document_edited,
+            commands::copy_text,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
