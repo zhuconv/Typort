@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { hostname } from "node:os";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -32,7 +33,7 @@ export interface RunAgentOpts {
   token?: string | undefined;
   readonly: boolean;
   insecureNoTls?: boolean;
-  /** Override hostname (used in tests). */
+  /** Override the machine name (used in tests). */
   serverName?: string;
   /** Override sessionId (used in tests). */
   sessionId?: string;
@@ -40,6 +41,26 @@ export interface RunAgentOpts {
   exitAfterFirstSave?: boolean;
   /** Optional logger override. */
   log?: (msg: string) => void;
+}
+
+/** What the editor calls this machine, as in `a5k:/path/to/file`: its name
+ *  in hc (`hc server status`), which is shorter than most hostnames, or the
+ *  hostname where hc isn't set up. */
+function machineName(): string {
+  try {
+    const status = spawnSync("hc", ["server", "status", "--json"], {
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    if (status.status === 0) {
+      const name: unknown = JSON.parse(status.stdout)?.core?.name;
+      if (typeof name === "string" && name.trim()) return name.trim();
+    }
+  } catch {
+    // Output we don't understand: use the hostname.
+  }
+  return hostname();
 }
 
 export async function runAgent(opts: RunAgentOpts): Promise<number> {
@@ -57,7 +78,7 @@ export async function runAgent(opts: RunAgentOpts): Promise<number> {
   }
 
   const sessionId = opts.sessionId ?? randomUUID();
-  const server = opts.serverName ?? hostname();
+  const server = opts.serverName ?? machineName();
   const cwd = dirname(opts.file);
   const displayName = `${server}:${opts.file}`;
 

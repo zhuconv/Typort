@@ -3647,7 +3647,7 @@ var require_websocket_server = __commonJS({
 });
 
 // src/cli.ts
-var import_node_child_process = require("node:child_process");
+var import_node_child_process2 = require("node:child_process");
 var import_node_fs2 = require("node:fs");
 var import_node_os2 = require("node:os");
 var import_node_path3 = require("node:path");
@@ -7827,6 +7827,7 @@ var AGENT_CONNECT_PATH = "/agent/connect";
 var HEALTH_PATH = "/health";
 
 // src/agent.ts
+var import_node_child_process = require("node:child_process");
 var import_node_os = require("node:os");
 var import_node_path2 = require("node:path");
 var import_node_crypto2 = require("node:crypto");
@@ -8030,6 +8031,21 @@ function watchPolling(absPath, baseHash, onChange, intervalMs = 1500) {
 }
 
 // src/agent.ts
+function machineName() {
+  try {
+    const status = (0, import_node_child_process.spawnSync)("hc", ["server", "status", "--json"], {
+      encoding: "utf8",
+      timeout: 2e3,
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    if (status.status === 0) {
+      const name = JSON.parse(status.stdout)?.core?.name;
+      if (typeof name === "string" && name.trim()) return name.trim();
+    }
+  } catch {
+  }
+  return (0, import_node_os.hostname)();
+}
 async function runAgent(opts) {
   const log = opts.log ?? ((m) => process.stderr.write(m + "\n"));
   let snap;
@@ -8043,7 +8059,7 @@ async function runAgent(opts) {
     throw err;
   }
   const sessionId = opts.sessionId ?? (0, import_node_crypto2.randomUUID)();
-  const server = opts.serverName ?? (0, import_node_os.hostname)();
+  const server = opts.serverName ?? machineName();
   const cwd = (0, import_node_path2.dirname)(opts.file);
   const displayName = `${server}:${opts.file}`;
   const hello = {
@@ -8553,7 +8569,7 @@ function welcomeCommand() {
     );
     return 1;
   }
-  const r = (0, import_node_child_process.spawnSync)("open", [appPath], { stdio: "inherit" });
+  const r = (0, import_node_child_process2.spawnSync)("open", [appPath], { stdio: "inherit" });
   return r.status ?? 1;
 }
 var MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -8578,7 +8594,7 @@ function spawnDetached(o) {
   (0, import_node_fs2.mkdirSync)(logDir, { recursive: true });
   const logPath = (0, import_node_path3.join)(logDir, "typort.log");
   const logFd = (0, import_node_fs2.openSync)(logPath, "a");
-  const child = (0, import_node_child_process.spawn)(
+  const child = (0, import_node_child_process2.spawn)(
     process.execPath,
     [process.argv[1], ...process.argv.slice(2)],
     {
