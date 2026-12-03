@@ -7719,8 +7719,11 @@ var HubAcceptSchema = external_exports.object({
 var HubRejectSchema = external_exports.object({
   type: external_exports.literal("hub.reject"),
   sessionId: SessionIdSchema.optional(),
-  reason: external_exports.string().max(512)
+  reason: external_exports.string().max(512),
+  /** Why, for the agent to act on. Older agents ignore it. */
+  code: external_exports.string().max(64).optional()
 });
+var REJECT_ALREADY_OPEN = "alreadyOpen";
 var FileSaveSchema = external_exports.object({
   type: external_exports.literal("file.save"),
   sessionId: SessionIdSchema,
@@ -8134,10 +8137,17 @@ async function runAgent(opts) {
           state.accepted = true;
           log(`hub accepted session ${msg.sessionId}`);
           break;
-        case "hub.reject":
-          log(`hub rejected: ${msg.reason}`);
-          cleanup(1);
+        case "hub.reject": {
+          const reject = msg;
+          if (reject.code === REJECT_ALREADY_OPEN) {
+            log(reject.reason);
+            cleanup(0);
+          } else {
+            log(`hub rejected: ${reject.reason}`);
+            cleanup(1);
+          }
           break;
+        }
         case "file.save":
           await handleSave(msg, opts, state, ws, log);
           if (opts.exitAfterFirstSave) cleanup(0);

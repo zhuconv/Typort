@@ -15,6 +15,7 @@ import {
   type FileSaveSiblingOk,
   type HubReject,
   PROTOCOL_VERSION,
+  REJECT_ALREADY_OPEN,
   safeParseHubToAgent,
 } from "@typort/protocol";
 import {
@@ -162,10 +163,19 @@ export async function runAgent(opts: RunAgentOpts): Promise<number> {
           state.accepted = true;
           log(`hub accepted session ${msg.sessionId}`);
           break;
-        case "hub.reject":
-          log(`hub rejected: ${(msg as HubReject).reason}`);
-          cleanup(1);
+        case "hub.reject": {
+          const reject = msg as HubReject;
+          // Not a failure: the file's window is already open, and the hub
+          // has brought it to the front.
+          if (reject.code === REJECT_ALREADY_OPEN) {
+            log(reject.reason);
+            cleanup(0);
+          } else {
+            log(`hub rejected: ${reject.reason}`);
+            cleanup(1);
+          }
           break;
+        }
         case "file.save":
           await handleSave(msg, opts, state, ws, log);
           if (opts.exitAfterFirstSave) cleanup(0);

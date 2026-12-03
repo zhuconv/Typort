@@ -34,7 +34,13 @@ export const HubRejectSchema = z.object({
   type: z.literal("hub.reject"),
   sessionId: SessionIdSchema.optional(),
   reason: z.string().max(512),
+  /** Why, for the agent to act on. Older agents ignore it. */
+  code: z.string().max(64).optional(),
 });
+
+/** The file is already open in a window with a connected agent; the hub has
+ *  brought that window to the front, so this agent isn't needed. */
+export const REJECT_ALREADY_OPEN = "alreadyOpen";
 export type HubReject = z.infer<typeof HubRejectSchema>;
 
 /* ========== hub → agent: file.save ========== */
