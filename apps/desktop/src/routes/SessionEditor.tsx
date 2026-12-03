@@ -45,6 +45,9 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
   const [mergeSubmitting, setMergeSubmitting] = useState(false);
   const lastSavedHashRef = useRef<string | null>(null);
   const draftRef = useRef<string>("");
+  // The draft has changes the server doesn't. Unlike `status`, this stays
+  // set when the agent disconnects, so unsaved work still shows.
+  const [dirty, setDirty] = useState(false);
   const statusRef = useRef(status);
   statusRef.current = status;
   // Theme, font size and the hidden title bar come from the menu bar and
@@ -99,6 +102,7 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
     const debouncedSave = makeDebouncer(800);
     const handleChange = (content: string) => {
       draftRef.current = content;
+      setDirty(true);
       setStatus((cur) => (cur === "conflict" ? cur : "unsaved"));
       debouncedSave(() => requestSave(content, "autosave"));
     };
@@ -238,6 +242,8 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
       });
       if (result.kind === "ok") {
         if (result.hash) lastSavedHashRef.current = result.hash;
+        // Edits made while this save was on its way are still unsaved.
+        if (draftRef.current === content) setDirty(false);
         setStatus("saved");
       } else if (result.kind === "conflict") {
         setStatus("conflict");
@@ -263,7 +269,9 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
       const reloaded = await invoke<SessionSnapshot>("reload_session", { sessionId });
       setSnap(reloaded);
       lastSavedHashRef.current = reloaded.baseHash;
+      draftRef.current = reloaded.initialContent;
       editorRef.current?.setMarkdown(reloaded.initialContent);
+      setDirty(false);
       setStatus("saved");
       setConflict(null);
     } catch (e) {
@@ -344,8 +352,10 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
       .catch(() => {});
   }, [snap]);
 
-  // The dot in the close button while edits haven't reached the server.
-  const edited = status === "unsaved" || status === "saving" || status === "conflict";
+  // The dot in the close button while edits haven't reached the server. It
+  // also keeps this window, with its draft, when the file is opened again
+  // after a disconnect (src-tauri/src/window.rs).
+  const edited = dirty || status === "conflict";
   useEffect(() => {
     invoke<void>("set_document_edited", { edited }).catch(() => {});
   }, [edited]);
@@ -487,6 +497,7 @@ export function SessionEditor({ sessionId }: { sessionId: string }) {
                     if (result.hash) lastSavedHashRef.current = result.hash;
                     editorRef.current?.setMarkdown(mergedDraft);
                     draftRef.current = mergedDraft;
+                    setDirty(false);
                     setStatus("saved");
                     setMergeMode(null);
                     setConflict(null);

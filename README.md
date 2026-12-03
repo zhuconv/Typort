@@ -24,7 +24,8 @@ $
 ## Features
 
 - **One command, any file** — `typort open <file>` on the server opens a native
-  editor window on your local machine. No per-file setup.
+  editor window on your local machine. No per-file setup. Opening a file that's
+  already open brings its window to the front.
 - **Markdown → WYSIWYG** — headings, emphasis, lists, tables, task lists and code
   blocks render as you type, powered by
   [open-typora](https://github.com/zhuconv/open-typora).

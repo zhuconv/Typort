@@ -62,6 +62,7 @@ pub fn run() {
             };
             app.manage(state);
             app.manage(prefs::PrefsStore::load(&config.config_dir));
+            app.manage(window::EditorWindows::default());
             menu::install(app.handle())?;
 
             // Start as a menu-bar/accessory app: hub runs, welcome window can

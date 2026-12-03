@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use crate::AppState;
 use crate::protocol::{
     AgentHello, AgentToHub, FileRemoteChanged, HubAccept, HubReject, HubToAgent, PROTOCOL_VERSION,
+    REJECT_ALREADY_OPEN,
     SessionClose,
 };
 use crate::session::{
@@ -133,6 +134,7 @@ async fn handle_socket(socket: WebSocket, state: HubAppState) {
             let reject = HubToAgent::Reject(HubReject {
                 session_id: None,
                 reason: e,
+                code: None,
             });
             let _ = ws_tx
                 .send(Message::Text(serde_json::to_string(&reject).unwrap_or_default()))
@@ -143,6 +145,35 @@ async fn handle_socket(socket: WebSocket, state: HubAppState) {
 
     let session_id = hello.session_id.clone();
     let display_name = hello.display_name.clone();
+    let file = window::FileKey {
+        server: hello.server.clone(),
+        path: hello.path.clone(),
+        readonly: hello.readonly,
+    };
+
+    // The same file again. While its window's agent is connected, show that
+    // window and send the new agent away. If that agent has gone, the new
+    // session takes the window's place, unless it holds unsaved edits.
+    let open = state.app_handle.state::<window::EditorWindows>().showing(&file);
+    let live = open
+        .iter()
+        .find(|w| state.registry.lock().get(&w.session_id).is_some());
+    if let Some(live) = live {
+        if let Some(w) = state.app_handle.get_webview_window(&live.label) {
+            window::show(&w);
+        }
+        log::info!("{display_name} is already open; showing its window");
+        let reject = HubToAgent::Reject(HubReject {
+            session_id: Some(session_id),
+            reason: "already open in Typort; showing its window".into(),
+            code: Some(REJECT_ALREADY_OPEN.into()),
+        });
+        let _ = ws_tx
+            .send(Message::Text(serde_json::to_string(&reject).unwrap_or_default()))
+            .await;
+        return;
+    }
+    let replace = open.into_iter().find(|w| !w.edited).map(|w| w.label);
 
     // Build agent_tx so commands.rs can push HubToAgent messages to this socket.
     let (agent_tx, mut agent_rx) = mpsc::channel::<HubToAgent>(32);
@@ -170,7 +201,9 @@ async fn handle_socket(socket: WebSocket, state: HubAppState) {
     }
 
     // Create the editor window for this session.
-    if let Err(e) = window::ensure_session_window(&state.app_handle, &session_id) {
+    if let Err(e) =
+        window::ensure_session_window(&state.app_handle, &session_id, file, replace.as_deref())
+    {
         log::warn!("could not create session window: {e}");
     }
 

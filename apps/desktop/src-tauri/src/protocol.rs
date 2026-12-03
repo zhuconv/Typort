@@ -75,7 +75,15 @@ pub struct HubReject {
     #[serde(rename = "sessionId", skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     pub reason: String,
+    /// Why, for agents to act on: `REJECT_ALREADY_OPEN`. Older agents
+    /// ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
+
+/// The file is already open in a window whose agent is still connected; the
+/// hub has brought that window to the front, and the new agent can exit.
+pub const REJECT_ALREADY_OPEN: &str = "alreadyOpen";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileSave {
@@ -191,6 +199,26 @@ pub struct SessionClose {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_code_is_optional_both_ways() {
+        let with_code = HubToAgent::Reject(HubReject {
+            session_id: Some("s1".into()),
+            reason: "already open".into(),
+            code: Some(REJECT_ALREADY_OPEN.into()),
+        });
+        let json = serde_json::to_value(&with_code).unwrap();
+        assert_eq!(json["type"], "hub.reject");
+        assert_eq!(json["code"], "alreadyOpen");
+
+        let without = HubToAgent::Reject(HubReject {
+            session_id: None,
+            reason: "bad".into(),
+            code: None,
+        });
+        let json = serde_json::to_value(&without).unwrap();
+        assert!(json.get("code").is_none());
+    }
 
     #[test]
     fn round_trip_agent_hello() {

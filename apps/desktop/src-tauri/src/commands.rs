@@ -1,5 +1,5 @@
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tokio::sync::oneshot;
 
 use crate::menu::MenuContext;
@@ -402,8 +402,12 @@ pub fn set_traffic_lights_visible(window: WebviewWindow, visible: bool) {
     crate::chrome::set_traffic_lights_visible(&window, visible);
 }
 
+/// Whether the calling window has edits the server doesn't: the dot in its
+/// close button, and what keeps the window when its file is opened again
+/// after its agent has gone.
 #[tauri::command]
 pub fn set_document_edited(window: WebviewWindow, edited: bool) {
+    window.state::<crate::window::EditorWindows>().set_edited(window.label(), edited);
     crate::chrome::set_document_edited(&window, edited);
 }
 
